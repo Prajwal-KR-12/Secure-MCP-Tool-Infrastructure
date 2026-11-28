@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { Database, Queryable } from './db.js';
-import { audit, type Identity } from './security.js';
+import { audit, hasScope, type Identity } from './security.js';
 
 const accountId = z.string().regex(/^acct_[a-z0-9_]{1,64}$/);
 const ticketId = z.string().regex(/^ticket_[a-zA-Z0-9_-]{1,80}$/);
@@ -33,6 +33,25 @@ type Tool = {
 function notFound(): never { throw new ToolError('not_found', 'Ticket not found'); }
 
 export const tools: Record<string, Tool> = {
+  generate_report: {
+    description: 'Generate a ticket status report for your organization using database counts. Includes open, in-progress, and resolved tickets; excludes deleted tickets. Available to all staff roles.',
+    scope: 'reports:read', write: false,
+    input: z.object({ reportType: z.literal('ticket_status').default('ticket_status') }).strict(),
+    output: z.object({ report: z.object({
+      reportType: z.literal('ticket_status'), organizationId: z.string(),
+      totalTickets: z.number().int().nonnegative(),
+      byStatus: z.object({ open: z.number().int().nonnegative(), in_progress: z.number().int().nonnegative(), resolved: z.number().int().nonnegative() }).strict()
+    }).strict().refine(report => report.totalTickets === report.byStatus.open + report.byStatus.in_progress + report.byStatus.resolved, { message: 'Report counts must add up to the total' }) }).strict(),
+    async run(db, identity) {
+      const counts = (await db.query(`SELECT count(*)::int AS total,
+        count(*) FILTER (WHERE status='open')::int AS open,
+        count(*) FILTER (WHERE status='in_progress')::int AS in_progress,
+        count(*) FILTER (WHERE status='resolved')::int AS resolved
+        FROM tickets WHERE organization_id=$1 AND deleted_at IS NULL`, [identity.organization_id])).rows[0];
+      return { report: { reportType: 'ticket_status', organizationId: identity.organization_id,
+        totalTickets: counts.total, byStatus: { open: counts.open, in_progress: counts.in_progress, resolved: counts.resolved } } };
+    }
+  },
   get_account: {
     description: 'Read an account belonging to your organization.', scope: 'accounts:read', write: false,
     input: z.object({ accountId }).strict(),
@@ -102,9 +121,17 @@ export const tools: Record<string, Tool> = {
   }
 };
 
+export function authorizeTool(identity: Identity, name: string, rawArgs: unknown) {
+  const tool = Object.hasOwn(tools, name) ? tools[name] : undefined;
+  if (!tool) throw new ToolError('unknown_tool', 'Unknown tool');
+  if (!hasScope(identity, tool.scope)) throw new ToolError('insufficient_scope', 'You do not have permission for this action');
+  const parsed = tool.input.safeParse(rawArgs);
+  if (!parsed.success) throw new ToolError('invalid_input', 'Check the required fields and permitted values');
+  return { tool, args: parsed.data };
+}
+
 export async function executeTool(db: Database, identity: Identity, name: string, rawArgs: unknown, requestId: string) {
-  const tool = tools[name];
-  const args = tool.input.parse(rawArgs);
+  const { tool, args } = authorizeTool(identity, name, rawArgs);
   if (!tool.write) {
     const output = tool.output.parse(await tool.run(db, identity, args));
     await audit(db, requestId, identity, name, 'succeeded', 'ok');

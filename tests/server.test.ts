@@ -59,7 +59,7 @@ test('real MCP client discovers the tool, reads own account, and cannot read ano
   const client = new Client({ name: 'security-test', version: '1.0.0' });
   try {
     await client.connect(new StreamableHTTPClientTransport(new URL(endpoint), { requestInit: { headers: { Authorization: `Bearer ${tokens.alpha}` } } }));
-    assert.deepEqual((await client.listTools()).tools.map(t => t.name).sort(), ['get_account', 'get_ticket', 'list_tickets', 'create_ticket', 'update_ticket', 'delete_ticket'].sort());
+    assert.deepEqual((await client.listTools()).tools.map(t => t.name).sort(), ['get_account', 'get_ticket', 'list_tickets', 'create_ticket', 'update_ticket', 'delete_ticket', 'generate_report'].sort());
     const own = await client.callTool({ name: 'get_account', arguments: { accountId: 'acct_alpha' } });
     assert.deepEqual(own.structuredContent, { account: { id: 'acct_alpha', name: 'alpha customer', email: 'customer@alpha.example' } });
     const foreign = await client.callTool({ name: 'get_account', arguments: { accountId: 'acct_beta' } });

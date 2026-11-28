@@ -49,6 +49,7 @@ export async function migrate(db: Database) {
     `CREATE TABLE IF NOT EXISTS accounts (id text PRIMARY KEY, organization_id text NOT NULL REFERENCES organizations(id), name text NOT NULL, email text NOT NULL)`,
     `CREATE TABLE IF NOT EXISTS audit_events (id text PRIMARY KEY, request_id text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), user_id text, organization_id text, tool text, outcome text NOT NULL, reason text NOT NULL)`,
     `CREATE INDEX IF NOT EXISTS audit_request_idx ON audit_events(request_id)`,
+    `ALTER TABLE audit_events ADD COLUMN IF NOT EXISTS sequence bigserial`,
     `CREATE UNIQUE INDEX IF NOT EXISTS accounts_org_id_idx ON accounts(organization_id,id)`,
     `CREATE TABLE IF NOT EXISTS tickets (
       id text PRIMARY KEY, organization_id text NOT NULL REFERENCES organizations(id),
@@ -61,6 +62,10 @@ export async function migrate(db: Database) {
     `CREATE TABLE IF NOT EXISTS idempotency_records (
       organization_id text NOT NULL REFERENCES organizations(id), user_id text NOT NULL REFERENCES users(id),
       tool text NOT NULL, key text NOT NULL, input_hash text NOT NULL, result jsonb,
-      PRIMARY KEY (organization_id,user_id,tool,key))`
+      PRIMARY KEY (organization_id,user_id,tool,key))`,
+    `CREATE TABLE IF NOT EXISTS browser_sessions (
+      hash text PRIMARY KEY, token_hash text NOT NULL REFERENCES tokens(hash) ON DELETE CASCADE,
+      expires_at timestamptz NOT NULL DEFAULT now() + interval '8 hours')`,
+    `CREATE INDEX IF NOT EXISTS audit_org_time_idx ON audit_events(organization_id,created_at,id)`
   ]) await db.query(sql);
 }

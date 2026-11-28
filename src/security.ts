@@ -20,8 +20,8 @@ export async function audit(db: Queryable, requestId: string, identity: Identity
 }
 
 const scopesByRole: Record<string, readonly string[]> = {
-  analyst: ['accounts:read', 'tickets:read'],
-  operator: ['accounts:read', 'tickets:read', 'tickets:create', 'tickets:update'],
-  administrator: ['accounts:read', 'tickets:read', 'tickets:create', 'tickets:update', 'tickets:delete']
+  analyst: ['accounts:read', 'tickets:read', 'reports:read'],
+  operator: ['accounts:read', 'tickets:read', 'tickets:create', 'tickets:update', 'reports:read'],
+  administrator: ['accounts:read', 'tickets:read', 'tickets:create', 'tickets:update', 'tickets:delete', 'reports:read']
 };
 export const hasScope = (identity: Identity, scope: string) => scopesByRole[identity.role]?.includes(scope) ?? false;

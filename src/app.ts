@@ -1,23 +1,35 @@
 import { randomUUID } from 'node:crypto';
 import express from 'express';
+import { fileURLToPath } from 'node:url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { Database } from './db.js';
-import { authenticate, audit, hasScope } from './security.js';
-import { executeTool, ToolError, tools } from './tools.js';
+import { authenticate, audit } from './security.js';
+import { authorizeTool, executeTool, ToolError, tools } from './tools.js';
+import { createWebApi } from './web-api.js';
 
 export function createApp(db: Database) {
   const app = express();
   app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    next();
+  });
   // Local-only service: prevent browser-origin and DNS rebinding requests.
   app.use((req, res, next) => {
     const host = req.headers.host?.split(':')[0];
-    if (!['127.0.0.1', 'localhost'].includes(host ?? '') || req.headers.origin) {
+    const origin = req.headers.origin;
+    if (!['127.0.0.1', 'localhost'].includes(host ?? '') ||
+      (origin && (req.path === '/mcp' || origin !== `http://${req.headers.host}`))) {
       res.status(403).json({ error: 'Request origin is not allowed' }); return;
     }
     next();
   });
   app.use(express.json({ limit: '16kb' }));
+  app.use('/api', createWebApi(db));
+  app.use(express.static(fileURLToPath(new URL('../dist/web/', import.meta.url)), { index: 'index.html' }));
 
   app.post('/mcp', async (req, res) => {
     const requestId = randomUUID();
@@ -35,15 +47,14 @@ export function createApp(db: Database) {
         res.status(401).json({ error: 'Authentication required' }); return;
       }
       if (isCall) {
-        const definition = tool && Object.hasOwn(tools, tool) ? tools[tool] : undefined;
-        const reason = !definition ? 'unknown_tool'
-          : !hasScope(identity, definition.scope) ? 'insufficient_scope'
-          : !definition.input.safeParse(req.body.params.arguments).success ? 'invalid_input' : undefined;
-        if (reason) {
-          await audit(db, requestId, identity, tool, 'rejected', reason);
-          res.json({ jsonrpc: '2.0', id: req.body.id ?? null, error: { code: -32602, message: reason } }); return;
+        try {
+          const { tool: definition } = authorizeTool(identity, tool ?? '', req.body.params?.arguments);
+          await audit(db, requestId, identity, tool, 'authorized', definition.scope);
+        } catch (error) {
+          if (!(error instanceof ToolError)) throw error;
+          await audit(db, requestId, identity, tool, 'rejected', error.reason);
+          res.json({ jsonrpc: '2.0', id: req.body.id ?? null, error: { code: -32602, message: error.reason } }); return;
         }
-        await audit(db, requestId, identity, tool, 'authorized', definition!.scope);
       }
       server = new McpServer({ name: 'secure-mcp-tool-server', version: '0.1.0' });
       for (const [name, definition] of Object.entries(tools)) {

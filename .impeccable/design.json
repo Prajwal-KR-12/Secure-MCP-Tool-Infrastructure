@@ -1,0 +1,11 @@
+{
+  "name": "Support workspace",
+  "mode": "operate",
+  "tokens": {
+    "colors": {"ink": "#213732", "muted": "#60736b", "accent": "#194b42", "background": "#f4f7f5", "paper": "#ffffff", "line": "#dce5df", "danger": "#a12f36"},
+    "radius": "12px",
+    "fontFamily": "Segoe UI, system-ui, sans-serif",
+    "bodySize": "16px",
+    "breakpoints": [700, 1150]
+  }
+}
