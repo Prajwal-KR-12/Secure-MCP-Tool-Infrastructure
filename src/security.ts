@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { Database } from './db.js';
+import type { Database, Queryable } from './db.js';
 
 export const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
 export type Identity = { user_id: string; organization_id: string; role: string };
@@ -13,10 +13,15 @@ export async function authenticate(db: Database, header?: string): Promise<Ident
   return result.rows[0];
 }
 
-export async function audit(db: Database, requestId: string, identity: Identity | undefined, tool: string | null, outcome: string, reason: string) {
+export async function audit(db: Queryable, requestId: string, identity: Identity | undefined, tool: string | null, outcome: string, reason: string) {
   await db.query(`INSERT INTO audit_events (id, request_id, user_id, organization_id, tool, outcome, reason)
     VALUES ($1,$2,$3,$4,$5,$6,$7)`,
   [randomUUID(), requestId, identity?.user_id ?? null, identity?.organization_id ?? null, tool, outcome, reason]);
 }
 
-export const canReadAccounts = (identity: Identity) => ['analyst', 'operator', 'administrator'].includes(identity.role);
+const scopesByRole: Record<string, readonly string[]> = {
+  analyst: ['accounts:read', 'tickets:read'],
+  operator: ['accounts:read', 'tickets:read', 'tickets:create', 'tickets:update'],
+  administrator: ['accounts:read', 'tickets:read', 'tickets:create', 'tickets:update', 'tickets:delete']
+};
+export const hasScope = (identity: Identity, scope: string) => scopesByRole[identity.role]?.includes(scope) ?? false;
